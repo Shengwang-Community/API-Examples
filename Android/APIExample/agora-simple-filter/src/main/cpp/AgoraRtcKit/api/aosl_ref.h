@@ -16,6 +16,7 @@
 
 #include <api/aosl_types.h>
 #include <api/aosl_defs.h>
+#include <api/aosl_await.h>
 
 
 #ifdef __cplusplus
@@ -263,7 +264,7 @@ extern __aosl_api__ int aosl_ref_maystall_args (aosl_ref_t ref, aosl_ref_func_t 
 extern __aosl_api__ int aosl_ref_maystall_argv (aosl_ref_t ref, aosl_ref_func_t f, uintptr_t argc, uintptr_t argv []);
 
 
-typedef void *aosl_refobj_t;
+typedef struct _internal_refobj_ *aosl_refobj_t;
 
 #define AOSL_FREE_ONLY_OBJ ((aosl_refobj_t)(uintptr_t)1)
 #define aosl_is_free_only(robj) ((int)((aosl_refobj_t)(robj) == AOSL_FREE_ONLY_OBJ))
@@ -387,75 +388,128 @@ extern __aosl_api__ int aosl_ref_set_scope (aosl_ref_t ref, aosl_ref_t scope_ref
 extern __aosl_api__ int aosl_ref_destroy (aosl_ref_t ref, int do_delete);
 
 /**
- * The proto for a ref destroy async exec callback function.
+ * Callback invoked in the general MPQ pool after an asynchronous reference
+ * object destruction attempt.
  * Parameters:
- *        err: 0 for destroy ref object successfully, <0 for error code;
- *       argc: the args count passed by exec series functions;
- *       argv: args vector passed by exec series functions;
- * Return value:
- *      none.
+ *        err: result of the destruction attempt: 0 on success or a negative
+ *             error code on failure. This is distinct from the synchronous
+ *             submission result returned by aosl_ref_destroy_exec*();
+ *       argc: number of caller-supplied callback arguments;
+ *       argv: vector containing the copied caller-supplied argument values.
+ * Remarks:
+ *     Completion through an ares object or the caller's MPQ async/resume domain
+ *     is triggered only after this callback returns.
  **/
 typedef void (*aosl_ref_destroy_exec_f) (int err, uintptr_t argc, uintptr_t argv []);
 
 /**
- * Execute the specified function asynchronously in thread pool before destroying
- * the reference object specified by ref, this function supports coroutine.
+ * Queue reference object destruction and its result callback to the general
+ * MPQ pool.
  * Parameters:
- *         ref: the reference object id;
- *        ares: ares object if you want to wait the execution of function f,
- *              specify AOSL_REF_INVALID when you do not want to wait;
- *           f: the target function which will be executed in thread pool
- *              after destroyed the ref object;
- *        argc: the args count;
- *         ...: variable args;
+ *         ref: reference object id to destroy;
+ *        ares: optional async-result object. When valid, AOSL completes it with
+ *              the destruction result after @f returns. The caller must keep
+ *              it valid until that completion. Use AOSL_REF_INVALID to select
+ *              the calling MPQ's async/resume domain, or fire-and-forget when
+ *              called outside an MPQ thread;
+ *           f: callback invoked in the general MPQ pool after the destruction
+ *              attempt. Its @err argument reports the destruction result;
+ *        argc: number of values passed to @f, from 0 through
+ *              AOSL_VAR_ARGS_MAX - 6. The other six slots are used internally;
+ *         ...: callback argument values for aosl_ref_destroy_exec();
+ *        args: va_list form of the callback arguments for
+ *              aosl_ref_destroy_exec_args();
+ *        argv: uintptr_t array form of the callback arguments for
+ *              aosl_ref_destroy_exec_argv().
  * Return value:
- *        0: success
- *       <0: failed, and aosl_errno indicates what error occurs
+ *         0: the asynchronous destroy operation was submitted successfully;
+ *        -1: submission failed, with aosl_errno set. No callback or completion
+ *            notification will occur for that request.
+ * Common errors:
+ *        EINVAL: @f is NULL;
+ *        ENOENT: @ref is no longer available when submitted;
+ *      EALREADY: a destroy-exec request has already been accepted while @ref
+ *                remains addressable;
+ *         E2BIG: @argc exceeds AOSL_VAR_ARGS_MAX - 6;
+ *        ENOMEM: failed to allocate async/resume tracking or queued-call data.
  * Remarks:
- *   If ares is AOSL_REF_INVALID and the invoking thread is an mpq thread,
- *   then this function will support coroutine resume mechanism.
+ *     1. A successful return reports submission only. The general MPQ pool
+ *        attempts to destroy @ref, calls @f(err, argc, argv), and only after
+ *        @f returns completes @ares or the current async/resume action. The
+ *        callback's @err reports the actual destruction result.
+ *     2. With a valid @ares, completion is reported through that object and the
+ *        operation does not join the calling MPQ's async/resume domain.
+ *     3. With AOSL_REF_INVALID as @ares from an MPQ thread, the operation
+ *        becomes pending in the current async/resume domain and resume is
+ *        delivered back to that MPQ after @f returns. With AOSL_REF_INVALID
+ *        from a non-MPQ thread, the request is fire-and-forget.
+ *     4. After successful submission, the caller must not access the reference
+ *        object again. While the object remains addressable, another
+ *        destroy-exec request fails with EALREADY; after removal it fails with
+ *        ENOENT.
+ *     5. AOSL copies the @argc argument values before returning. Objects
+ *        referenced by pointer-valued arguments remain caller-owned and must
+ *        stay valid until @f consumes them.
+ *     6. General-pool execution is concurrent with submission. The destruction
+ *        attempt and @f may finish before this API returns.
  **/
 extern __aosl_api__ int aosl_ref_destroy_exec (aosl_ref_t ref, aosl_ref_t ares, aosl_ref_destroy_exec_f f, uintptr_t argc, ...);
 
-/**
- * Execute the specified function asynchronously in thread pool before destroying
- * the reference object specified by ref, this function supports coroutine.
- * Parameters:
- *         ref: the reference object id;
- *        ares: ares object if you want to wait the execution of function f,
- *              specify AOSL_REF_INVALID when you do not want to wait;
- *           f: the target function which will be executed in thread pool
- *              after destroyed the ref object;
- *        argc: the args count;
- *        args: variable args;
- * Return value:
- *        0: success
- *       <0: failed, and aosl_errno indicates what error occurs
- * Remarks:
- *   If ares is AOSL_REF_INVALID and the invoking thread is an mpq thread,
- *   then this function will support coroutine resume mechanism.
- **/
+/** va_list form of aosl_ref_destroy_exec() with identical submission, callback and completion semantics. */
 extern __aosl_api__ int aosl_ref_destroy_exec_args (aosl_ref_t ref, aosl_ref_t ares, aosl_ref_destroy_exec_f f, uintptr_t argc, va_list args);
 
-/**
- * Execute the specified function asynchronously in thread pool before destroying
- * the reference object specified by ref, this function supports coroutine.
- * Parameters:
- *         ref: the reference object id;
- *        ares: ares object if you want to wait the execution of function f,
- *              specify AOSL_REF_INVALID when you do not want to wait;
- *           f: the target function which will be executed in thread pool
- *              after destroyed the ref object;
- *        argc: the args count;
- *        argv: variable args vector;
- * Return value:
- *        0: success
- *       <0: failed, and aosl_errno indicates what error occurs
- * Remarks:
- *   If ares is AOSL_REF_INVALID and the invoking thread is an mpq thread,
- *   then this function will support coroutine resume mechanism.
- **/
+/** argv vector form of aosl_ref_destroy_exec() with identical submission, callback and completion semantics. */
 extern __aosl_api__ int aosl_ref_destroy_exec_argv (aosl_ref_t ref, aosl_ref_t ares, aosl_ref_destroy_exec_f f, uintptr_t argc, uintptr_t argv []);
+
+/**
+ * Destroy a reference object asynchronously in the general mpq pool and
+ * return an await handle for the complete destroy callback sequence.
+ * Parameters:
+ *         ref: reference object id to destroy;
+ *           f: callback invoked in the mpq pool after the destruction
+ *              attempt. Its @err argument is the result of that attempt;
+ *        argc: number of values passed to @f, from 0 through
+ *              AOSL_VAR_ARGS_MAX - 6. The other six slots are used internally;
+ *         ...: callback arguments for aosl_co_ref_destroy_exec();
+ *        args: va_list form of the callback arguments for
+ *              aosl_co_ref_destroy_exec_args();
+ *        argv: uintptr_t array form of the callback arguments for
+ *              aosl_co_ref_destroy_exec_argv().
+ * Return value:
+ *                         NULL: submission failed, with aosl_errno set;
+ *      regular non-NULL handle: submission succeeded. The caller owns one
+ *                               await reference and must eventually release it
+ *                               with aosl_await_put(). Completion may race with
+ *                               this return, so the handle may already report
+ *                               completed when first observed.
+ * Remarks:
+ *     1. Submission marks @ref for destroy-exec and queues the operation to the
+ *        general mpq pool. The mpq attempts to destroy @ref, invokes
+ *        @f(err, argc, argv), and only after @f returns completes the await
+ *        operation. A second destroy-exec request for the same object fails
+ *        with EALREADY.
+ *     2. A successful call starts destruction asynchronously. The caller must
+ *        not access the reference object afterward. The callback receives only
+ *        the destruction result and the supplied arguments; it does not extend
+ *        the object's usable lifetime.
+ *     3. From an MPQ thread, the pending operation participates in the current
+ *        async/resume domain. Its regular handle follows that MPQ's serialized
+ *        single-thread await rules, and completion is delivered back to the
+ *        issuing MPQ after the mpq callback returns.
+ *     4. From a non-MPQ thread, the returned handle is an independent
+ *        multi-thread await object completed in the mpq thread after @f
+ *        returns.
+ *     5. AOSL copies the @argc argument values before returning. Any objects
+ *        referenced by pointer-valued arguments remain caller-owned and must
+ *        stay valid until @f consumes them.
+ **/
+extern __aosl_api__ aosl_await_t aosl_co_ref_destroy_exec (aosl_ref_t ref, aosl_ref_destroy_exec_f f, uintptr_t argc, ...);
+
+/** va_list form of aosl_co_ref_destroy_exec() with identical completion and ownership semantics. */
+extern __aosl_api__ aosl_await_t aosl_co_ref_destroy_exec_args (aosl_ref_t ref, aosl_ref_destroy_exec_f f, uintptr_t argc, va_list args);
+
+/** argv vector form of aosl_co_ref_destroy_exec() with identical completion and ownership semantics. */
+extern __aosl_api__ aosl_await_t aosl_co_ref_destroy_exec_argv (aosl_ref_t ref, aosl_ref_destroy_exec_f f, uintptr_t argc, uintptr_t argv []);
 
 /**
  * Get the top ref object id of the ref stack.

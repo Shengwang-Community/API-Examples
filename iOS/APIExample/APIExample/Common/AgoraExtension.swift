@@ -339,6 +339,7 @@ extension AgoraApplicationScenarioType {
         case .applicationMeetingScenario: return "Meeting".localized
         case .application1V1Scenario: return "1v1".localized
         case .applicationLiveShowScenario: return "Live Show".localized
+        case .applicationLiveStreamingScenario: return "Interactive Live Streaming".localized
         @unknown default: return ""
         }
     }

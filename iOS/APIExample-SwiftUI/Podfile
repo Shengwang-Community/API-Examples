@@ -5,7 +5,7 @@ source 'https://cdn.cocoapods.org/'
 # platform :ios, '9.0'
 
 def common_pods
-  pod 'ShengwangRtcEngine_iOS', '4.7.1'
+  pod 'ShengwangRtcEngine_iOS', '4.7.2'
   # pod 'sdk', :path => 'sdk.podspec'
 end
 
@@ -33,5 +33,5 @@ end
 #end
 
 pre_install do |installer|
-#  system("sh .download_script.sh 4.7.1 true")
+#  system("sh .download_script.sh 4.7.2 true")
 end

@@ -29,6 +29,7 @@
 
 #ifdef COMPILING_WITH_ASYNC_H
 #include <api/aosl_async.h>
+#include <api/cpp/aosl_await_class.h>
 #endif
 
 #if (__cplusplus >= 201103) || (defined (_MSC_VER) && _MSC_VER >= 1800)
@@ -332,6 +333,43 @@ public:
 
 			return err;
 		}
+
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Start asynchronous destruction and attach its caller-owned await handle
+		 * to @aw. The callable signature is void (int err); it runs in the general
+		 * worker pool after the destruction attempt and receives that attempt's
+		 * result. The await operation completes only after the callable returns.
+		 *
+		 * Success returns 0 after @aw adopts the handle returned by
+		 * aosl_co_ref_destroy_exec(). Failure returns -1 with aosl_errno set,
+		 * leaves @aw unchanged, and destroys the stored callable immediately.
+		 * Replacing a non-empty @aw releases its previously owned handle. From an
+		 * MPQ caller the new handle follows the current serialized async/resume
+		 * domain; from a non-MPQ caller it is a multi-thread await object.
+		 *
+		 * The object may be destroyed as soon as submission succeeds and must not
+		 * be accessed afterward. The callable object is destroyed after invocation
+		 * and must not allow an exception to cross the C callback boundary.
+		 */
+		template <typename __ref_destroy_exec_lambda_t,
+			typename std::enable_if<std::is_void<decltype(std::declval<__ref_destroy_exec_lambda_t>()(std::declval<int>()))>::value, int>::type = 0>
+		int co_destroy_exec (aosl_await_class &aw, __ref_destroy_exec_lambda_t &&lambda_f)
+		{
+			__ref_destroy_exec_lambda_t *task_obj;
+			aosl_await_t awt;
+
+			task_obj = new __ref_destroy_exec_lambda_t (std::move (lambda_f));
+			awt = aosl_co_ref_destroy_exec (ref (), ____ref_destroy_exec_f<typename std::remove_reference<__ref_destroy_exec_lambda_t>::type>, 1, task_obj);
+			if (!aosl_await_invalid (awt)) {
+				aw.attach (awt);
+				return 0;
+			}
+
+			delete task_obj;
+			return -1;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
 	private:
 		/* __ref_destroy_exec_lambda_t: void (int err) */
 		template <typename __ref_destroy_exec_lambda_t,
@@ -450,6 +488,63 @@ public:
 			return aosl_mpq_exec_argv (q, ref (), f_name, f, argc, argv);
 		}
 
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Coroutine-aware MPQ execution using this object's ref.
+		 *
+		 * co_exec(), co_exec_args() and co_exec_argv() differ only in how the
+		 * callback arguments are supplied. On successful issue, the returned C
+		 * handle is adopted by @aw without an extra get; any handle previously
+		 * owned by @aw is released. Therefore @aw must not hold the final reference
+		 * to an incomplete operation when it is reused.
+		 *
+		 * Return 0 for both immediate and pending completion. Return -1 on issue
+		 * failure with aosl_errno preserved; @aw is then unchanged. The callback,
+		 * execution context, free-only behavior and single-thread versus
+		 * multi-thread await mode are those of aosl_co_mpq_exec*().
+		 */
+		int co_exec (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, ...)
+		{
+			va_list args;
+			aosl_await_t awt;
+
+			va_start (args, argc);
+			awt = aosl_co_mpq_exec_args (q, ref (), f_name, f, argc, args);
+			va_end (args);
+
+			if (!aosl_await_invalid (awt)) {
+				aw.attach (awt);
+				return 0;
+			}
+
+			return -1;
+		}
+
+		int co_exec_args (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, va_list args)
+		{
+			aosl_await_t awt;
+			awt = aosl_co_mpq_exec_args (q, ref (), f_name, f, argc, args);
+			if (!aosl_await_invalid (awt)) {
+				aw.attach (awt);
+				return 0;
+			}
+
+			return -1;
+		}
+
+		int co_exec_argv (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, uintptr_t *argv)
+		{
+			aosl_await_t awt;
+			awt = aosl_co_mpq_exec_argv (q, ref (), f_name, f, argc, argv);
+			if (!aosl_await_invalid (awt)) {
+				aw.attach (awt);
+				return 0;
+			}
+
+			return -1;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 	#ifdef __AOSL_MPQP_H__
 		/* MPQP relative encapsulations */
 		aosl_mpq_t queue (aosl_mpqp_t qp, aosl_mpq_t dq, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, ...)
@@ -554,6 +649,60 @@ public:
 		{
 			return aosl_mpqp_exec_argv (qp, ref (), f_name, f, argc, argv);
 		}
+
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Pool-targeted counterpart of the raw MPQ co_exec() overloads.
+		 *
+		 * The pool selects the concrete execution MPQ. On success, @aw adopts the
+		 * completed special handle or caller-owned regular handle returned by
+		 * aosl_co_mpqp_exec*(), and this function returns 0. On failure it returns
+		 * -1, leaves @aw unchanged and preserves aosl_errno. Reusing a non-empty
+		 * @aw releases its old handle, whose final reference may be released only
+		 * after completion. All execution, completion-context and free-only rules
+		 * follow aosl_co_mpqp_exec*().
+		 */
+		int co_exec (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, ...)
+		{
+			va_list args;
+			aosl_await_t awt;
+
+			va_start (args, argc);
+			awt = aosl_co_mpqp_exec_args (qp, ref (), f_name, f, argc, args);
+			va_end (args);
+
+			if (!aosl_await_invalid (awt)) {
+				aw.attach (awt);
+				return 0;
+			}
+
+			return -1;
+		}
+
+		int co_exec_args (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, va_list args)
+		{
+			aosl_await_t awt;
+			awt = aosl_co_mpqp_exec_args (qp, ref (), f_name, f, argc, args);
+			if (!aosl_await_invalid (awt)) {
+				aw.attach (awt);
+				return 0;
+			}
+
+			return -1;
+		}
+
+		int co_exec_argv (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, uintptr_t *argv)
+		{
+			aosl_await_t awt;
+			awt = aosl_co_mpqp_exec_argv (qp, ref (), f_name, f, argc, argv);
+			if (!aosl_await_invalid (awt)) {
+				aw.attach (awt);
+				return 0;
+			}
+
+			return -1;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
 	#endif /* __AOSL_MPQP_H__ */
 	#endif /* __AOSL_MPQ_H__ */
 
@@ -716,6 +865,37 @@ public:
 			return err;
 		}
 
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Execute a callable on @q and expose its completion through @aw.
+		 *
+		 * The callable signature is
+		 * void (const aosl_ts_t &queued_ts, aosl_refobj_t robj). It is invoked in
+		 * both normal and free-only phases; in the latter case it must only release
+		 * resources. This object's ref supplies the free-only protection.
+		 *
+		 * The callable object remains owned by this wrapper after successful issue
+		 * and is deleted after invocation. It is deleted before returning on issue
+		 * failure. Return and @aw replacement semantics match the raw MPQ co_exec()
+		 * overloads above. The callable must not let a C++ exception cross the C
+		 * callback boundary.
+		 */
+		template <typename __mpq_lambda_t,
+				typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+					std::declval<const aosl_ts_t &>(),
+					std::declval<aosl_refobj_t>()
+				))>::value, int>::type = 0>
+		int co_exec (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, __mpq_lambda_t&& task)
+		{
+			__mpq_lambda_t *task_obj = new __mpq_lambda_t (std::move (task));
+			int err = aosl_ref_t_oop::co_exec (aw, q, f_name, ____mpq_exec_f<typename std::remove_reference<__mpq_lambda_t>::type>, 1, task_obj);
+			if (err < 0)
+				delete task_obj;
+
+			return err;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 		/* __mpq_0arg_lambda_t: void (void) */
 		template <typename __mpq_0arg_lambda_t>
 		/**
@@ -796,6 +976,38 @@ public:
 			return err;
 		}
 
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Zero-argument MPQ co_exec() overload using this object's ref.
+		 *
+		 * The callable runs only during normal execution. If the ref has entered
+		 * free-only state, the wrapper skips the callable but still destroys its
+		 * stored object and completes @aw. Successful issue transfers callable
+		 * ownership to the callback wrapper; issue failure destroys it locally.
+		 * Return, completion-context and @aw replacement rules match the raw MPQ
+		 * co_exec() overloads above. The callable must not throw across the C
+		 * callback boundary.
+		 */
+		template <typename __mpq_0arg_lambda_t>
+		/**
+		 * Do not use the template parameter with default value style SFINAE for 0 argument lambda case,
+		 * because the buggy MSVC compiler version 14.25.28610 will report:
+		 *  - error C2672: XXX: no matching overloaded function found
+		 *  - error C2783: XXX(YYY): could not deduce template argument for '__formal'
+		 * So, we use the return type style SFINAE here instead.
+		 **/
+		typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+		co_exec (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, __mpq_0arg_lambda_t&& task)
+		{
+			__mpq_0arg_lambda_t *task_obj = new __mpq_0arg_lambda_t (std::move (task));
+			int err = aosl_ref_t_oop::co_exec (aw, q, f_name, ____mpq_exec_0arg_f<typename std::remove_reference<__mpq_0arg_lambda_t>::type>, 1, task_obj);
+			if (err < 0)
+				delete task_obj;
+
+			return err;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 	#ifdef __AOSL_MPQP_H__
 		/* MPQP encapsulations */
 		/* __mpq_lambda_t: void (const aosl_ts_t &queued_ts, aosl_refobj_t robj) */
@@ -862,6 +1074,33 @@ public:
 			return err;
 		}
 
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Pool-targeted callable form of co_exec().
+		 *
+		 * The pool selects the concrete MPQ. The callable signature is
+		 * void (const aosl_ts_t &queued_ts, aosl_refobj_t robj), and it is invoked
+		 * in free-only mode as well as normal mode so it can release resources.
+		 * This object's ref controls that mode. Callable ownership, return values,
+		 * @aw replacement and completion context follow the MPQ overload and the
+		 * underlying aosl_co_mpqp_exec*() contract.
+		 */
+		template <typename __mpq_lambda_t,
+				typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+					std::declval<const aosl_ts_t &>(),
+					std::declval<aosl_refobj_t>()
+				))>::value, int>::type = 0>
+		int co_exec (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, __mpq_lambda_t&& task)
+		{
+			__mpq_lambda_t *task_obj = new __mpq_lambda_t (std::move (task));
+			int err = aosl_ref_t_oop::co_exec (aw, qp, f_name, ____mpq_exec_f<typename std::remove_reference<__mpq_lambda_t>::type>, 1, task_obj);
+			if (err < 0)
+				delete task_obj;
+
+			return err;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 		/* __mpq_0arg_lambda_t: void (void) */
 		template <typename __mpq_0arg_lambda_t>
 		typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, aosl_mpq_t>::type
@@ -920,6 +1159,36 @@ public:
 
 			return err;
 		}
+
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Zero-argument pool-targeted co_exec() overload.
+		 *
+		 * The pool selects the concrete MPQ. The callable is skipped in free-only
+		 * mode, while its stored object is still destroyed and @aw completes.
+		 * Callable ownership, failure cleanup, return values and @aw replacement
+		 * follow the zero-argument MPQ overload; completion context follows
+		 * aosl_co_mpqp_exec*().
+		 */
+		template <typename __mpq_0arg_lambda_t>
+		/**
+		 * Do not use the template parameter with default value style SFINAE for 0 argument lambda case,
+		 * because the buggy MSVC compiler version 14.25.28610 will report:
+		 *  - error C2672: XXX: no matching overloaded function found
+		 *  - error C2783: XXX(YYY): could not deduce template argument for '__formal'
+		 * So, we use the return type style SFINAE here instead.
+		 **/
+		typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+		co_exec (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, __mpq_0arg_lambda_t&& task)
+		{
+			__mpq_0arg_lambda_t *task_obj = new __mpq_0arg_lambda_t (std::move (task));
+			int err = aosl_ref_t_oop::co_exec (aw, qp, f_name, ____mpq_exec_0arg_f<typename std::remove_reference<__mpq_0arg_lambda_t>::type>, 1, task_obj);
+			if (err < 0)
+				delete task_obj;
+
+			return err;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
 	#endif /* __AOSL_MPQP_H__ */
 
 		/* MPQ with specified ref encapsulations */
@@ -987,6 +1256,37 @@ public:
 			return err;
 		}
 
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Static MPQ co_exec() form using an explicitly supplied @ref.
+		 *
+		 * The callable receives (const aosl_ts_t &, aosl_refobj_t) and is invoked
+		 * even in free-only mode, where it must only release resources.
+		 * AOSL_REF_INVALID disables ref-based free-only protection. On successful
+		 * issue @aw adopts the returned handle and the callback wrapper owns the
+		 * callable object; on failure @aw is unchanged and the callable is deleted
+		 * locally. Return, ownership and completion-context rules otherwise match
+		 * the member MPQ co_exec() overload.
+		 */
+		template <typename __mpq_lambda_t,
+				typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+					std::declval<const aosl_ts_t &>(),
+					std::declval<aosl_refobj_t>()
+				))>::value, int>::type = 0>
+		static int co_exec (aosl_await_class &aw, aosl_mpq_t q, aosl_ref_t ref, const char *f_name, __mpq_lambda_t&& task)
+		{
+			__mpq_lambda_t *task_obj = new __mpq_lambda_t (std::move (task));
+			aosl_await_t awt = aosl_co_mpq_exec (q, ref, f_name, ____mpq_exec_f<typename std::remove_reference<__mpq_lambda_t>::type>, 1, task_obj);
+			if (aosl_await_invalid (awt)) {
+				delete task_obj;
+				return -1;
+			}
+
+			aw.attach (awt);
+			return 0;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 		/* __mpq_0arg_lambda_t: void (void) */
 		template <typename __mpq_0arg_lambda_t>
 		static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
@@ -1038,6 +1338,32 @@ public:
 
 			return err;
 		}
+
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Static zero-argument MPQ co_exec() form using an explicit @ref.
+		 *
+		 * A valid ref skips the callable if execution becomes free-only;
+		 * AOSL_REF_INVALID disables that protection. The callable object is still
+		 * destroyed and @aw still completes on the free-only path. Return,
+		 * callable-ownership and @aw replacement rules match the member
+		 * zero-argument MPQ overload.
+		 */
+		template <typename __mpq_0arg_lambda_t>
+		static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+		co_exec (aosl_await_class &aw, aosl_mpq_t q, aosl_ref_t ref, const char *f_name, __mpq_0arg_lambda_t&& task)
+		{
+			__mpq_0arg_lambda_t *task_obj = new __mpq_0arg_lambda_t (std::move (task));
+			aosl_await_t awt = aosl_co_mpq_exec (q, ref, f_name, ____mpq_exec_0arg_f<typename std::remove_reference<__mpq_0arg_lambda_t>::type>, 1, task_obj);
+			if (aosl_await_invalid (awt)) {
+				delete task_obj;
+				return -1;
+			}
+
+			aw.attach (awt);
+			return 0;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
 
 	#ifdef __AOSL_MPQP_H__
 		/* MPQP with specified ref encapsulations */
@@ -1105,6 +1431,35 @@ public:
 			return err;
 		}
 
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Static pool-targeted co_exec() form using an explicit @ref.
+		 *
+		 * The callable receives (const aosl_ts_t &, aosl_refobj_t) and must handle
+		 * free-only cleanup. AOSL_REF_INVALID disables ref-based protection. The
+		 * pool selects the execution MPQ; callable ownership, return values and @aw
+		 * replacement match the static MPQ overload, while completion context
+		 * follows aosl_co_mpqp_exec*().
+		 */
+		template <typename __mpq_lambda_t,
+				typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+					std::declval<const aosl_ts_t &>(),
+					std::declval<aosl_refobj_t>()
+				))>::value, int>::type = 0>
+		static int co_exec (aosl_await_class &aw, aosl_mpqp_t qp, aosl_ref_t ref, const char *f_name, __mpq_lambda_t&& task)
+		{
+			__mpq_lambda_t *task_obj = new __mpq_lambda_t (std::move (task));
+			aosl_await_t awt = aosl_co_mpqp_exec (qp, ref, f_name, ____mpq_exec_f<typename std::remove_reference<__mpq_lambda_t>::type>, 1, task_obj);
+			if (aosl_await_invalid (awt)) {
+				delete task_obj;
+				return -1;
+			}
+
+			aw.attach (awt);
+			return 0;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 		/* __mpq_0arg_lambda_t: void (void) */
 		template <typename __mpq_0arg_lambda_t>
 		static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, aosl_mpq_t>::type
@@ -1156,6 +1511,32 @@ public:
 
 			return err;
 		}
+
+	#ifdef __AOSL_AWAIT_CLASS_H__
+		/**
+		 * Static zero-argument pool-targeted co_exec() form.
+		 *
+		 * The pool selects the execution MPQ. A valid @ref skips the callable in
+		 * free-only mode; AOSL_REF_INVALID disables that protection. The callable
+		 * object is always destroyed after successful issue, and @aw completes even
+		 * when normal invocation is skipped. Other rules match the static
+		 * zero-argument MPQ overload and aosl_co_mpqp_exec*().
+		 */
+		template <typename __mpq_0arg_lambda_t>
+		static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+		co_exec (aosl_await_class &aw, aosl_mpqp_t qp, aosl_ref_t ref, const char *f_name, __mpq_0arg_lambda_t&& task)
+		{
+			__mpq_0arg_lambda_t *task_obj = new __mpq_0arg_lambda_t (std::move (task));
+			aosl_await_t awt = aosl_co_mpqp_exec (qp, ref, f_name, ____mpq_exec_0arg_f<typename std::remove_reference<__mpq_0arg_lambda_t>::type>, 1, task_obj);
+			if (aosl_await_invalid (awt)) {
+				delete task_obj;
+				return -1;
+			}
+
+			aw.attach (awt);
+			return 0;
+		}
+	#endif /* __AOSL_AWAIT_CLASS_H__ */
 	#endif /* __AOSL_MPQP_H__ */
 
 		static void *call_result_var_addr (void)
@@ -1744,7 +2125,45 @@ public:
 	{
 		return refoop->destroy_exec (std::move (lambda_f), ares);
 	}
-#endif
+
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Public forwarding form of aosl_ref_t_oop::co_destroy_exec(). It uses this
+	 * object's ref and accepts a void (int err) callable. Success returns 0 after
+	 * @aw adopts the caller-owned await handle; failure returns -1 with
+	 * aosl_errno set and leaves @aw unchanged. The worker callback, completion
+	 * context, handle ownership and object-lifetime rules are identical to the
+	 * low-level overload.
+	 */
+	template <typename __ref_destroy_exec_lambda_t,
+		typename std::enable_if<std::is_void<decltype(std::declval<__ref_destroy_exec_lambda_t>()(std::declval<int>()))>::value, int>::type = 0>
+	int co_destroy_exec (aosl_await_class &aw, __ref_destroy_exec_lambda_t &&lambda_f)
+	{
+		return refoop->co_destroy_exec (aw, std::move (lambda_f));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
+#if (__cplusplus >= 202002) || (defined (_MSVC_LANG) && _MSVC_LANG >= 202002)
+	/**
+	 * Start asynchronous destruction with a void (int err) callable and return a
+	 * C++20 result awaiter. On successful submission, the callable receives the
+	 * destruction result and co_await yields exactly that same int value. The
+	 * operation runs in the general MPQ pool and becomes complete only after the
+	 * callable returns; suspension and resume context follow the explicit-handle
+	 * co_destroy_exec(aw, lambda) overload.
+	 *
+	 * A synchronous submission failure completes the returned awaiter immediately
+	 * with -aosl_errno without invoking the callable. The returned C++ object owns
+	 * its await handle and result storage, so no manual aosl_await_put() is
+	 * required. The reference object may be destroyed as soon as submission
+	 * succeeds and must not be accessed again. Include aosl_async_class.h to use
+	 * this overload.
+	 */
+	template <typename __ref_destroy_exec_lambda_t,
+		typename std::enable_if<std::is_void<decltype(std::declval<__ref_destroy_exec_lambda_t>()(std::declval<int>()))>::value, int>::type = 0>
+	auto co_destroy_exec (__ref_destroy_exec_lambda_t &&lambda_f);
+#endif /* C++20 */
+#endif /* C++11 */
 
 public:
 	/**
@@ -1779,7 +2198,7 @@ private:
 	static void __dtor (void *arg)
 	{
 		aosl_ref_class *__this = (aosl_ref_class *)arg;
-		::delete __this;
+		delete __this;
 	}
 
 	static void ____ref_abort_f (void *arg, uintptr_t argc, uintptr_t argv [])
@@ -1908,6 +2327,37 @@ public:
 		return refoop->exec_argv (q, f_name, f, argc, argv);
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Public forwarding forms of the raw MPQ co_exec() family. They use this
+	 * object's ref and have the same callback, completion-context and free-only
+	 * semantics as aosl_ref_t_oop::co_exec(). Success returns 0 after @aw adopts
+	 * the C API's handle; failure returns -1 with aosl_errno preserved and leaves
+	 * @aw unchanged. Replacing a non-empty @aw releases its old owned handle.
+	 */
+	int co_exec (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, ...)
+	{
+		va_list args;
+		int err;
+
+		va_start (args, argc);
+		err = refoop->co_exec_args (aw, q, f_name, f, argc, args);
+		va_end (args);
+
+		return err;
+	}
+
+	int co_exec_args (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, va_list args)
+	{
+		return refoop->co_exec_args (aw, q, f_name, f, argc, args);
+	}
+
+	int co_exec_argv (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, uintptr_t *argv)
+	{
+		return refoop->co_exec_argv (aw, q, f_name, f, argc, argv);
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 #ifdef __AOSL_MPQP_H__
 	/* MPQP relative encapsulations */
 	aosl_mpq_t queue (aosl_mpqp_t qp, aosl_mpq_t dq, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, ...)
@@ -2012,6 +2462,36 @@ public:
 	{
 		return refoop->exec_argv (qp, f_name, f, argc, argv);
 	}
+
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Public forwarding forms of the raw pool-targeted co_exec() family. The
+	 * pool selects the concrete execution MPQ; all return, @aw replacement,
+	 * ownership, free-only and completion-context rules are identical to the
+	 * corresponding aosl_ref_t_oop overloads.
+	 */
+	int co_exec (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, ...)
+	{
+		va_list args;
+		int err;
+
+		va_start (args, argc);
+		err = refoop->co_exec_args (aw, qp, f_name, f, argc, args);
+		va_end (args);
+
+		return err;
+	}
+
+	int co_exec_args (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, va_list args)
+	{
+		return refoop->co_exec_args (aw, qp, f_name, f, argc, args);
+	}
+
+	int co_exec_argv (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, aosl_mpq_func_argv_t f, uintptr_t argc, uintptr_t *argv)
+	{
+		return refoop->co_exec_argv (aw, qp, f_name, f, argc, argv);
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
 #endif /* __AOSL_MPQP_H__ */
 #endif /* __AOSL_MPQ_H__ */
 
@@ -2169,6 +2649,25 @@ public:
 		return refoop->exec (q, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Forward the (const aosl_ts_t &, aosl_refobj_t) callable to this object's
+	 * MPQ co_exec() implementation. The callable receives free-only state and
+	 * must restrict that path to cleanup. Return, callable ownership, @aw
+	 * replacement and completion-context semantics are identical to the
+	 * aosl_ref_t_oop overload.
+	 */
+	template <typename __mpq_lambda_t,
+			typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+				std::declval<const aosl_ts_t &>(),
+				std::declval<aosl_refobj_t>()
+			))>::value, int>::type = 0>
+	int co_exec (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, __mpq_lambda_t&& task)
+	{
+		return refoop->co_exec (aw, q, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 	/* __mpq_0arg_lambda_t: void (void) */
 	template <typename __mpq_0arg_lambda_t>
 	typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
@@ -2201,12 +2700,26 @@ public:
 		return refoop->exec (q, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Forward a zero-argument callable through this object's MPQ co_exec()
+	 * implementation. The callable is skipped in free-only mode, but its stored
+	 * object is destroyed and @aw still completes. All other semantics match the
+	 * aosl_ref_t_oop overload.
+	 */
+	template <typename __mpq_0arg_lambda_t>
+	typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+	co_exec (aosl_await_class &aw, aosl_mpq_t q, const char *f_name, __mpq_0arg_lambda_t&& task)
+	{
+		return refoop->co_exec (aw, q, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 #if (__cplusplus >= 202002) || (defined (_MSVC_LANG) && _MSVC_LANG >= 202002)
 	private:
-	template <typename __mpq_co_async_lambda_t, typename __exec_issue_lambda_t,
-			 typename __queue_issue_lambda_t>
-	static auto ____co_async (bool doneback, __mpq_co_async_lambda_t&& task,
-			__exec_issue_lambda_t&& exec_issue, __queue_issue_lambda_t&& queue_issue);
+		template <typename __mpq_co_async_lambda_t, typename __co_exec_lambda_t>
+		static auto ____co_async (__mpq_co_async_lambda_t&& task,
+				__co_exec_lambda_t&& co_exec_f);
 
 	public:
 	/**
@@ -2214,39 +2727,27 @@ public:
 	 * typed C++20 awaiter. The callable's return value becomes the value of
 	 * co_await; a void callable produces an awaiter without result storage.
 	 *
-	 * @q selects the target MPQ. @doneback requests the coroutine-aware exec and
-	 * resume path and defaults to true. That path is used only when the caller is
-	 * itself running on an MPQ; execution is immediate when q is that MPQ and
-	 * otherwise the suspended coroutine resumes on its issuing MPQ after the exec
-	 * operation and asynchronous work attached to its resume domain finish.
+	 * @q selects the target MPQ. Submission uses the coroutine-aware co_exec()
+	 * wrapper, which obtains and attaches the await handle returned by the
+	 * underlying aosl_co_mpq_exec* API. The C-layer execution mode determines
+	 * whether the callable completes immediately or the awaiter resumes from a
+	 * later completion context.
 	 *
-	 * When the caller is not an MPQ thread, or when @doneback is false, co_async()
-	 * instead creates an independent multi-thread await object and submits the
-	 * callable with queue(), without a done MPQ. Completing the queue callback
-	 * completes that await object synchronously. A coroutine that has already
-	 * suspended therefore resumes in q's MPQ context. If completion occurs before
-	 * await_suspend(), await_ready() instead continues inline in the issuing thread.
-	 * Setting @doneback to false selects this completion path; it does not suppress
-	 * the continuation or guarantee that a context switch will occur.
-	 *
-	 * The queue callback and returned awaiter own independent references to the
-	 * multi-thread await object, so the callback may finish before co_async()
-	 * returns. A synchronous queue submission failure completes the await object
-	 * in free-only mode. Arguments should be carried explicitly by the callable,
-	 * normally through lambda captures.
+	 * Arguments should be carried explicitly by the callable, normally through
+	 * lambda captures.
 	 *
 	 * The callable executes only in the normal exec phase. If this ref enters the
-	 * free-only path before execution, including on the queue path, a non-void
-	 * callable produces no value and its await_resume() aborts; that path cannot
-	 * be converted into a value by the callable because the callable is skipped.
+	 * free-only path before execution, a non-void callable produces no value and
+	 * its await_resume() aborts; that path cannot be converted into a value by
+	 * the callable because the callable is skipped.
 	 * Errors detected during normal execution can instead be represented by
 	 * returning an error-bearing value type. The void specialization carries no
 	 * value and therefore does not distinguish normal execution from free-only
 	 * cleanup. Include aosl_async_class.h to use this C++20 API.
 	 */
 	template <typename __mpq_co_async_lambda_t>
-	auto co_async (aosl_mpq_t q, const char *f_name,
-			__mpq_co_async_lambda_t&& task, bool doneback = true);
+		auto co_async (aosl_mpq_t q, const char *f_name,
+				__mpq_co_async_lambda_t&& task);
 #endif /* C++20 */
 
 #ifdef __AOSL_MPQP_H__
@@ -2295,6 +2796,25 @@ public:
 		return refoop->exec (qp, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Pool-targeted forwarding form for a callable receiving
+	 * (const aosl_ts_t &, aosl_refobj_t). It uses this object's ref; the callable
+	 * must handle free-only cleanup. Pool selection, callable ownership, return,
+	 * @aw replacement and completion-context rules match the corresponding
+	 * aosl_ref_t_oop overload.
+	 */
+	template <typename __mpq_lambda_t,
+			typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+				std::declval<const aosl_ts_t &>(),
+				std::declval<aosl_refobj_t>()
+			))>::value, int>::type = 0>
+	int co_exec (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, __mpq_lambda_t&& task)
+	{
+		return refoop->co_exec (aw, qp, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 	/* __mpq_0arg_lambda_t: void (void) */
 	template <typename __mpq_0arg_lambda_t>
 	typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, aosl_mpq_t>::type
@@ -2327,21 +2847,33 @@ public:
 		return refoop->exec (qp, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Pool-targeted forwarding form for a zero-argument callable. The callable
+	 * is skipped in free-only mode while its object is still destroyed and @aw
+	 * completes. All other rules match the corresponding aosl_ref_t_oop
+	 * overload.
+	 */
+	template <typename __mpq_0arg_lambda_t>
+	typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+	co_exec (aosl_await_class &aw, aosl_mpqp_t qp, const char *f_name, __mpq_0arg_lambda_t&& task)
+	{
+		return refoop->co_exec (aw, qp, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 #if (__cplusplus >= 202002) || (defined (_MSVC_LANG) && _MSVC_LANG >= 202002)
 	/**
 	 * Pool-targeted form of co_async(). The pool selects the concrete execution
-	 * MPQ. With @doneback enabled from an MPQ thread, the exec/resume path runs the
-	 * callable on that selected MPQ and returns a suspended continuation to the
-	 * issuing MPQ after the connected resume domain completes. From a non-MPQ
-	 * thread, or with @doneback disabled, the queue/manual-await path runs the
-	 * callable on the selected MPQ and resumes an already-suspended continuation
-	 * there. Completion before await_suspend() remains inline on the issuing thread.
+	 * MPQ. Submission uses the same
+	 * coroutine-aware co_exec() wrapper as the aosl_mpq_t overload; completion
+	 * and continuation context follow the underlying aosl_co_mpqp_exec* API.
 	 * All other completion, ownership and free-only rules are the same as the
 	 * aosl_mpq_t overload.
 	 */
 	template <typename __mpqp_co_async_lambda_t>
-	auto co_async (aosl_mpqp_t qp, const char *f_name,
-			__mpqp_co_async_lambda_t&& task, bool doneback = true);
+		auto co_async (aosl_mpqp_t qp, const char *f_name,
+				__mpqp_co_async_lambda_t&& task);
 #endif /* C++20 */
 #endif /* __AOSL_MPQP_H__ */
 
@@ -2390,6 +2922,25 @@ public:
 		return aosl_ref_t_oop::exec (q, ref, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Static forwarding form using an explicit @ref and a callable receiving
+	 * (const aosl_ts_t &, aosl_refobj_t). The callable handles free-only cleanup;
+	 * AOSL_REF_INVALID disables that protection. Return, callable ownership,
+	 * @aw replacement and completion-context rules match the low-level static
+	 * overload.
+	 */
+	template <typename __mpq_lambda_t,
+			typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+				std::declval<const aosl_ts_t &>(),
+				std::declval<aosl_refobj_t>()
+			))>::value, int>::type = 0>
+	static int co_exec (aosl_await_class &aw, aosl_mpq_t q, aosl_ref_t ref, const char *f_name, __mpq_lambda_t&& task)
+	{
+		return aosl_ref_t_oop::co_exec (aw, q, ref, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 	/* __mpq_0arg_lambda_t: void (void) */
 	template <typename __mpq_0arg_lambda_t>
 	static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
@@ -2422,17 +2973,32 @@ public:
 		return aosl_ref_t_oop::exec (q, ref, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Static zero-argument forwarding form using an explicit @ref. A valid ref
+	 * skips invocation in free-only mode; AOSL_REF_INVALID disables that
+	 * protection. The callable object is still destroyed and @aw completes.
+	 * Other semantics match the low-level static MPQ overload.
+	 */
+	template <typename __mpq_0arg_lambda_t>
+	static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+	co_exec (aosl_await_class &aw, aosl_mpq_t q, aosl_ref_t ref, const char *f_name, __mpq_0arg_lambda_t&& task)
+	{
+		return aosl_ref_t_oop::co_exec (aw, q, ref, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 #if (__cplusplus >= 202002) || (defined (_MSVC_LANG) && _MSVC_LANG >= 202002)
 	/**
 	 * Static form of co_async() for an explicitly supplied ref. AOSL_REF_INVALID
 	 * disables ref-based free-only protection; otherwise destruction of ref before
-	 * normal execution skips the zero-argument callable. The @doneback parameter,
-	 * result, suspension, failure and ownership semantics are identical to the
-	 * member co_async(). Include aosl_async_class.h to use this C++20 API.
+	 * normal execution skips the zero-argument callable. Result, suspension,
+	 * failure and ownership semantics are identical to the member co_async().
+	 * Include aosl_async_class.h to use this C++20 API.
 	 */
 	template <typename __mpq_co_async_lambda_t>
 	static auto co_async (aosl_mpq_t q, aosl_ref_t ref, const char *f_name,
-						 __mpq_co_async_lambda_t&& task, bool doneback = true);
+						 __mpq_co_async_lambda_t&& task);
 #endif /* C++20 */
 
 #ifdef __AOSL_MPQP_H__
@@ -2481,6 +3047,24 @@ public:
 		return aosl_ref_t_oop::exec (qp, ref, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Static pool-targeted forwarding form using an explicit @ref and a callable
+	 * receiving (const aosl_ts_t &, aosl_refobj_t). The callable handles
+	 * free-only cleanup. Pool selection, ownership, return, @aw replacement and
+	 * completion-context rules match the low-level static pool overload.
+	 */
+	template <typename __mpq_lambda_t,
+			typename std::enable_if<std::is_void<decltype(std::declval<__mpq_lambda_t>()(
+				std::declval<const aosl_ts_t &>(),
+				std::declval<aosl_refobj_t>()
+			))>::value, int>::type = 0>
+	static int co_exec (aosl_await_class &aw, aosl_mpqp_t qp, aosl_ref_t ref, const char *f_name, __mpq_lambda_t&& task)
+	{
+		return aosl_ref_t_oop::co_exec (aw, qp, ref, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 	/* __mpq_0arg_lambda_t: void (void) */
 	template <typename __mpq_0arg_lambda_t>
 	static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, aosl_mpq_t>::type
@@ -2513,15 +3097,30 @@ public:
 		return aosl_ref_t_oop::exec (qp, ref, f_name, std::move (task));
 	}
 
+#ifdef __AOSL_AWAIT_CLASS_H__
+	/**
+	 * Static pool-targeted zero-argument forwarding form. A valid @ref skips the
+	 * callable in free-only mode; AOSL_REF_INVALID disables that protection.
+	 * Callable destruction, return, @aw replacement and completion-context rules
+	 * match the low-level static pool overload.
+	 */
+	template <typename __mpq_0arg_lambda_t>
+	static typename std::enable_if<std::is_void<decltype(std::declval<__mpq_0arg_lambda_t>()())>::value, int>::type
+	co_exec (aosl_await_class &aw, aosl_mpqp_t qp, aosl_ref_t ref, const char *f_name, __mpq_0arg_lambda_t&& task)
+	{
+		return aosl_ref_t_oop::co_exec (aw, qp, ref, f_name, std::move (task));
+	}
+#endif /* __AOSL_AWAIT_CLASS_H__ */
+
 #if (__cplusplus >= 202002) || (defined (_MSVC_LANG) && _MSVC_LANG >= 202002)
 	/**
 	 * Static pool-targeted co_async() using an explicitly supplied ref. Pool
-	 * selection and @doneback semantics match the member aosl_mpqp_t overload;
+	 * selection and completion semantics match the member aosl_mpqp_t overload;
 	 * AOSL_REF_INVALID disables ref-based free-only protection.
 	 */
 	template <typename __mpqp_co_async_lambda_t>
 	static auto co_async (aosl_mpqp_t qp, aosl_ref_t ref, const char *f_name,
-						 __mpqp_co_async_lambda_t&& task, bool doneback = true);
+						 __mpqp_co_async_lambda_t&& task);
 #endif /* C++20 */
 #endif /* __AOSL_MPQP_H__ */
 #endif /* __AOSL_MPQ_H__ */
@@ -2649,6 +3248,11 @@ public:
 		reset ();
 		_ptr = p;
 		return *this;
+	}
+
+	T_ref_cls &operator * () const
+	{
+		return *_ptr;
 	}
 
 	T_ref_cls *operator -> () const

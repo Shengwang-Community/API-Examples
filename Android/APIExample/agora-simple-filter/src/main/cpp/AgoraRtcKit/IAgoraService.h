@@ -157,13 +157,20 @@ struct AgoraServiceConfiguration {
    * This property applies to Android only.
    */
   bool useExternalEglContext;
-
   /**
    * Determines whether to enable domain limit.
    * - `true`: only connect to servers that already parsed by DNS
    * - `false`: (Default) connect to servers with no limit
    */
   bool domainLimit;
+  /**
+   * The config file path, default is NULL for default config path
+   */
+  const char* configDir;
+  /**
+   * The data file path, default is NULL for default data path
+   */
+  const char* dataDir;
 
   /**
    * Provides the technical preview functionalities or special customizations by configuring the SDK with JSON options.
@@ -185,7 +192,10 @@ struct AgoraServiceConfiguration {
                                 serviceObserver(NULL),
                                 useExternalEglContext(false),
                                 domainLimit(false),
+                                configDir(NULL),
+                                dataDir(NULL),
                                 parameters(NULL){}
+                                
 };
 /**
  * The audio session configurations.
@@ -658,6 +668,8 @@ class IAgoraService {
 
   /**
    * Creates a local audio track object with the recording device source and returns the pointer.
+   *
+   * @technical preview
    *
    * Once created, this track can be used to send audio data got from a recording device.
    * @param audioSource The pointer to the recording device source. See \ref agora::rtc::IRecordingDeviceSource "IRecordingDeviceSource".

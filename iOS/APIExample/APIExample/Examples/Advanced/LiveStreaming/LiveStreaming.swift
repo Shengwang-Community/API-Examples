@@ -137,7 +137,8 @@ class LiveStreamingEntry: UIViewController {
             .applicationLiveShowScenario,
             .applicationGeneralScenario,
             .applicationMeetingScenario,
-            .application1V1Scenario
+            .application1V1Scenario,
+            .applicationLiveStreamingScenario
         ]
         pickerView.dataArray = scenarios.map { $0.description() }
         AlertManager.show(view: pickerView, alertPostion: .bottom)
