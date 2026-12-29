@@ -57,7 +57,7 @@ extern "C" {
 #ifndef container_of
 #if defined (__GNUC__)
 #define container_of(ptr, type, member) ({ \
-	const typeof( ((type *)0)->member ) *__mptr = (void *)(ptr); \
+	const __typeof__( ((type *)0)->member ) *__mptr = (void *)(ptr); \
 	(type *)( (char *)__mptr - offsetof(type,member) );})
 #else
 #define container_of(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type,member)))
@@ -72,6 +72,12 @@ extern "C" {
 #define aosl_min(x, y) ((x) < (y) ? (x) : (y))
 #define aosl_max(x, y) ((x) > (y) ? (x) : (y))
 
+
+#if defined (__GNUC__)
+#define aosl_alignof(T) __alignof__(T)
+#elif defined (_MSC_VER)
+#define aosl_alignof(T) __alignof(T)
+#endif
 
 /* I think 64 args is big enough */
 #define AOSL_VAR_ARGS_MAX 64

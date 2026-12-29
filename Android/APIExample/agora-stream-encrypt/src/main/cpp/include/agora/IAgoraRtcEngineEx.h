@@ -1747,6 +1747,11 @@ public:
     /**
      * @brief Enables loopback audio capturing.
      *
+     * @deprecated This method is deprecated. Use `IMediaEngine::createLoopbackAudioTrack` to
+     * create a loopback audio track, then use the connection's channel media options and
+     * `publishLoopbackAudioTrackIds` to publish it. Use
+     * `IMediaEngine::adjustLoopbackAudioPublishVolume` to adjust its volume.
+     *
      * @details
      * If you enable loopback audio capturing, the output of the sound card is mixed into the audio
      * stream sent to the other end.
@@ -1771,7 +1776,8 @@ public:
      * - 0: Success.
      * - < 0: Failure.
      */
-    virtual int enableLoopbackRecordingEx(const RtcConnection& connection, bool enabled, const char* deviceName = NULL) = 0;
+    virtual int enableLoopbackRecordingEx(const RtcConnection& connection, bool enabled,
+                                          const char* deviceName = NULL) __deprecated = 0;
 
     /**
      * Adjusts the recording volume.

@@ -985,6 +985,17 @@ struct CameraCapturerConfiguration {
    * (Optional) The format of the video frame. See `VideoFormat`.
    */
   VideoFormat format;
+#if defined(__APPLE__) && TARGET_OS_IOS
+  /**
+   * (Optional) Whether to allow automatic lens switching, including macro:
+   * - `true`: Allow the system to select the camera lens automatically.
+   * - `false`: (Default) Restrict automatic switching. Zooming can still switch lenses.
+   * @note
+   * - This parameter is for iOS 15 or later and cameras that support lens switching.
+   * - Restart camera capture for changes to take effect.
+   */
+  Optional<bool> allowAutoMacroSwitching;
+#endif
   CameraCapturerConfiguration() : format(VideoFormat(0, 0, 0)) {}
 };
 /**
@@ -1237,6 +1248,11 @@ struct ImageTrackOptions {
   ImageTrackOptions() : imageUrl(NULL), fps(1), mirrorMode(VIDEO_MIRROR_MODE_DISABLED) {}
 };
 
+struct AudioTrackIdList {
+  const track_id_t* trackIds;
+  int trackCount;
+};
+
 /**
  * @brief The channel media options.
  *
@@ -1347,12 +1363,25 @@ struct ChannelMediaOptions {
    * Whether to publish the loopback audio from a specific source:
    * - true: Publish the loopback audio from a specific source.
    * - false: (Default) Do not publish the loopback audio from the specific source.
+   *
+   * @technical preview
    */
   Optional<bool> publishLoopbackAudioTrack;
   /**
-   * The loopback audio track id.
+   * The loopback audio track IDs to publish or unpublish.
+   *
+   * When `publishLoopbackAudioTrack` is `true`, the SDK publishes every track in
+   * this list; when it is `false`, the SDK unpublishes every track in this
+   * list. If `publishLoopbackAudioTrack` is not set, this option does not
+   * trigger a publish operation.
+   *
+   * @note `trackIds` must remain valid until the method that receives
+   * `ChannelMediaOptions` returns.
+   * The removed `publishLoopbackAudioTrackId` option is replaced by this list-based option.
+   *
+   * @technical preview
    */
-  Optional<int>  publishLoopbackAudioTrackId;
+  Optional<AudioTrackIdList> publishLoopbackAudioTrackIds;
   /**
    * Whether to publish the video captured from a custom source:
    * - `true`: Publish the video captured from the custom source.
@@ -1546,9 +1575,17 @@ struct ChannelMediaOptions {
   /**
    * The channel type. See `CHANNEL_TYPE`.
    * @note Valid only when calling channel joining methods (e.g. `joinChannel`, `joinChannelEx`); ignored by `updateChannelMediaOptions`.
+   * @technical preview
    * @since 4.6.3
-   */
+  */
   Optional<CHANNEL_TYPE> channelType;
+
+  /**
+   * The custom user info. The maximum length is `MAX_CUSTOM_USER_INFO_LENGTH` bytes; the excess part is truncated.
+   * If you set this parameter to `nullptr` or an empty string, the SDK does not set or update the custom user info.
+   * @technical preview
+   */
+  Optional<const char*> customUserInfo;
 
   ChannelMediaOptions() {}
   ~ChannelMediaOptions() {}
@@ -1578,7 +1615,7 @@ struct ChannelMediaOptions {
       SET_FROM(publishCustomAudioTrack);
       SET_FROM(publishCustomAudioTrackId);
       SET_FROM(publishLoopbackAudioTrack);
-      SET_FROM(publishLoopbackAudioTrackId);
+      SET_FROM(publishLoopbackAudioTrackIds);
       SET_FROM(publishCustomVideoTrack);
       SET_FROM(publishEncodedVideoTrack);
       SET_FROM(publishMediaPlayerAudioTrack);
@@ -1605,6 +1642,7 @@ struct ChannelMediaOptions {
       SET_FROM(downlinkMultipathMode);
       SET_FROM(preferMultipathType);
       SET_FROM(channelType);
+      SET_FROM(customUserInfo);
 #undef SET_FROM
   }
 
@@ -1636,7 +1674,6 @@ struct ChannelMediaOptions {
       ADD_COMPARE(publishCustomAudioTrack);
       ADD_COMPARE(publishCustomAudioTrackId);
       ADD_COMPARE(publishLoopbackAudioTrack);
-      ADD_COMPARE(publishLoopbackAudioTrackId);
       ADD_COMPARE(publishCustomVideoTrack);
       ADD_COMPARE(publishEncodedVideoTrack);
       ADD_COMPARE(publishMediaPlayerAudioTrack);
@@ -1663,6 +1700,7 @@ struct ChannelMediaOptions {
       ADD_COMPARE(downlinkMultipathMode);
       ADD_COMPARE(preferMultipathType);
       ADD_COMPARE(channelType);
+      ADD_COMPARE(customUserInfo);
       END_COMPARE();
 
 #undef BEGIN_COMPARE
@@ -1697,7 +1735,7 @@ struct ChannelMediaOptions {
         REPLACE_BY(publishCustomAudioTrack);
         REPLACE_BY(publishCustomAudioTrackId);
         REPLACE_BY(publishLoopbackAudioTrack);
-        REPLACE_BY(publishLoopbackAudioTrackId);
+        REPLACE_BY(publishLoopbackAudioTrackIds);
         REPLACE_BY(publishCustomVideoTrack);
         REPLACE_BY(publishEncodedVideoTrack);
         REPLACE_BY(publishMediaPlayerAudioTrack);
@@ -1724,6 +1762,7 @@ struct ChannelMediaOptions {
         REPLACE_BY(downlinkMultipathMode);
         REPLACE_BY(preferMultipathType);
         REPLACE_BY(channelType);
+        REPLACE_BY(customUserInfo);
 #undef REPLACE_BY
     }
     return *this;
@@ -6091,13 +6130,15 @@ class IRtcEngine : public agora::base::IEngineBase {
    * strategies, improving performance in terms of video quality, first frame rendering, latency on
    * mid-to-low-end devices, and smoothness under weak network conditions.Attention: This enumeration
    * value is only applicable to the broadcaster vs. broadcaster scenario.
-   * `APPLICATION_SCENARIO_LIVESHOW` (3) This is applicable to the `show room` scenario. In this
-   * scenario, fast video rendering and high image quality are crucial. The SDK implements several
-   * performance optimizations, including automatically enabling accelerated audio and video frame
-   * rendering to minimize first-frame latency (no need to call `enableInstantMediaRendering` ), and
-   * B-frame encoding to achieve better image quality and bandwidth efficiency. The SDK also provides
-   * enhanced video quality and smooth playback, even in poor network conditions or on lower-end
+   * `APPLICATION_SCENARIO_LIVE_STREAMING` (4) is suitable for one-to-many video live streaming,
+   * such as live shows, e-commerce, and large online classes.
+   * The SDK automatically enables accelerated audio and video frame rendering to reduce first-frame
+   * latency without requiring `enableInstantMediaRendering`. When B-frame encoding is supported and
+   * allowed by the encoder configuration, the SDK may enable it to improve picture quality and
+   * bandwidth efficiency. It also optimizes playback under poor network conditions and on lower-end
    * devices.
+   * `APPLICATION_SCENARIO_LIVESHOW` (3) is deprecated and behaves the same as
+   * `APPLICATION_SCENARIO_LIVE_STREAMING`.
    *
    * @return
    * - 0: Success.
@@ -6203,9 +6244,16 @@ class IRtcEngine : public agora::base::IEngineBase {
    * @param scenario The audio scenarios. Under different audio scenarios, the device uses different
    * volume types. See `AUDIO_SCENARIO_TYPE`.
    *
+   * @note
+   * After `setAudioScenario2` succeeds, valid calls return -5 without changing the audio
+   * configuration until you release and recreate the engine. Invalid arguments still return -2.
+   * Leaving channels or disabling audio does not lift this restriction.
+   * The single-argument `setAudioProfile` method remains available.
+   *
    * @return
    * - 0: Success.
    * - < 0: Failure.
+   *   - -5: The request is rejected because `setAudioScenario2` has already been called successfully.
    */
   virtual int setAudioProfile(AUDIO_PROFILE_TYPE profile, AUDIO_SCENARIO_TYPE scenario) __deprecated = 0;
 
@@ -6213,8 +6261,12 @@ class IRtcEngine : public agora::base::IEngineBase {
    * @brief Sets audio profiles.
    *
    * @details
-   * If you need to set the audio scenario, you can either call `setAudioScenario`, or `initialize`
-   * and set the `audioScenario` in `RtcEngineContext`.
+   * This method changes the audio profile without changing the scenario.
+   * The next successful call to `setAudioScenario2`
+   * resets the profile to the scenario preset. For scenario selection and its
+   * restrictions, see `setAudioScenario2` and `setAudioScenario`.
+   * You can also set the legacy scenario through
+   * `RtcEngineContext::audioScenario` during initialization.
    * Applicable scenarios: This method is suitable for various audio scenarios. You can choose as
    * needed. For example, in scenarios with high audio quality requirements such as music teaching, it
    * is recommended to set `profile` to `AUDIO_PROFILE_MUSIC_HIGH_QUALITY`(4).
@@ -6245,11 +6297,56 @@ class IRtcEngine : public agora::base::IEngineBase {
    * @param scenario The audio scenarios. Under different audio scenarios, the device uses different
    * volume types. See `AUDIO_SCENARIO_TYPE`.
    *
+   * @note
+   * After `setAudioScenario2` succeeds, valid calls return -5 without changing the audio
+   * configuration until you release and recreate the engine. Invalid arguments still return -2.
+   * Leaving channels or disabling audio does not lift this restriction.
+   *
    * @return
    * - 0: Success.
    * - < 0: Failure.
+   *   - -5: The request is rejected because `setAudioScenario2` has already been called successfully.
    */
   virtual int setAudioScenario(AUDIO_SCENARIO_TYPE scenario) = 0;
+
+  /**
+   * @brief Selects an audio scenario for the engine and sets its initial audio profile.
+   *
+   * @details
+   * Call timing: After initialization and only when all main and Ex connections are DISCONNECTED.
+   * Leave failed connections before retrying. The selected scenario applies to all channels
+   * subsequently joined with this engine.
+   * See `AUDIO_SCENARIO_TYPE_2` for the intended use and initial profile preferences.
+   *
+   * Each successful selection resets the audio profile to the scenario preset, including
+   * repeated selections of the same scenario. To override the profile without changing
+   * the scenario, subsequently call the single-argument `setAudioProfile` method.
+   *
+   * @note
+   * - You can use this method after `setAudioScenario`.
+   *   After the first success, valid calls to `setAudioScenario`
+   *   and `setAudioProfile(profile, scenario)` return -5 without changing the audio configuration
+   *   until you release and recreate the engine. Leaving channels or disabling audio
+   *   does not lift this restriction.
+   * - A request rejected with -8 leaves the current settings and restrictions unchanged.
+   *   The request is not deferred until connections disconnect.
+   * - A return value of 0 indicates that the SDK accepted the selection. It does not confirm
+   *   completion of all audio changes. This method has no dedicated completion callback.
+   * - The same numeric value can have different meanings in this method and
+   *   `setAudioScenario`. Use only the values defined for this method.
+   *
+   * @param scenario The audio scenario. Use `AUDIO_SCENARIO_TYPE_2` values only.
+   *
+   * @return
+   * - 0: Success.
+   * - < 0: Failure.
+   *   - -1: A general error occurs (no specified reason).
+   *   - -2: The scenario is invalid.
+   *   - -7: The engine has not been initialized.
+   *   - -8: At least one main or Ex connection is not DISCONNECTED, including when selecting
+   *     the current scenario again.
+   */
+  virtual int setAudioScenario2(AUDIO_SCENARIO_TYPE_2 scenario) = 0;
   /**
    * @brief Enables or disables the local audio capture.
    *
@@ -8984,6 +9081,10 @@ class IRtcEngine : public agora::base::IEngineBase {
    * If you enable loopback audio capturing, the output of the sound card is mixed into the audio
    * stream sent to the other end.
    *
+   * @deprecated This method is deprecated. Use `IMediaEngine::createLoopbackAudioTrack` to
+   * create a loopback audio track, then use `ChannelMediaOptions::publishLoopbackAudioTrackIds`
+   * to publish it. Use `IMediaEngine::adjustLoopbackAudioPublishVolume` to adjust its volume.
+   *
    * @note
    * - This method applies to the macOS and Windows only.
    * - You can call this method either before or after joining a channel.
@@ -9005,7 +9106,7 @@ class IRtcEngine : public agora::base::IEngineBase {
    * - 0: Success.
    * - < 0: Failure.
    */
-  virtual int enableLoopbackRecording(bool enabled, const char* deviceName = NULL) = 0;
+  virtual int enableLoopbackRecording(bool enabled, const char* deviceName = NULL) __deprecated = 0;
 
 
   /**
@@ -9476,9 +9577,18 @@ class IRtcEngine : public agora::base::IEngineBase {
    * camera is successfully turned on, that is, after the SDK triggers the `onLocalVideoStateChanged`
    * callback and returns the local video state as `LOCAL_VIDEO_STREAM_STATE_CAPTURING` (1).
    * - After a successful method call, the SDK triggers the `onCameraFocusAreaChanged` callback.
+   * - With a preview view, the coordinates represent the touchpoint position in the
+   * preview view, and the SDK converts them to camera focus coordinates internally.
+   * - Without a preview view, you can set the focus position in two ways:
+   *   - Pass a normalized coordinate directly, where both positionX and positionY are in the
+   *     range [0.0, 1.0]. A value of {0,0} corresponds to the top left of the picture area,
+   *     and {1,1} corresponds to the bottom right in landscape mode with the device oriented
+   *     so the camera is on the left.
+   *   - Pass pixel coordinates based on the capture resolution. The SDK converts them to
+   *     normalized coordinates using the capture frame size.
    *
-   * @param positionX The horizontal coordinate of the touchpoint in the view.
-   * @param positionY The vertical coordinate of the touchpoint in the view.
+   * @param positionX The horizontal coordinate of the focus point.
+   * @param positionY The vertical coordinate of the focus point.
    *
    * @return
    * - 0: Success.
@@ -9553,9 +9663,18 @@ class IRtcEngine : public agora::base::IEngineBase {
    * camera is successfully turned on, that is, after the SDK triggers the `onLocalVideoStateChanged`
    * callback and returns the local video state as `LOCAL_VIDEO_STREAM_STATE_CAPTURING` (1).
    * - After a successful method call, the SDK triggers the `onCameraExposureAreaChanged` callback.
+   * - With a preview view, the coordinates represent the touchpoint position in the
+   * preview view, and the SDK converts them to camera exposure coordinates internally.
+   * - Without a preview view, you can set the exposure position in two ways:
+   *   - Pass a normalized coordinate directly, where both positionXinView and positionYinView are
+   *     in the range [0.0, 1.0]. A value of {0,0} corresponds to the top left of the picture area,
+   *     and {1,1} corresponds to the bottom right in landscape mode with the device oriented
+   *     so the camera is on the left.
+   *   - Pass pixel coordinates based on the capture resolution. The SDK converts them to
+   *     normalized coordinates using the capture frame size.
    *
-   * @param positionXinView The horizontal coordinate of the touchpoint in the view.
-   * @param positionYinView The vertical coordinate of the touchpoint in the view.
+   * @param positionXinView The horizontal coordinate of the exposure point.
+   * @param positionYinView The vertical coordinate of the exposure point.
    *
    * @return
    * - 0: Success.
@@ -10242,6 +10361,19 @@ class IRtcEngine : public agora::base::IEngineBase {
    * not lower than 29.
    */
   virtual int startScreenCapture(const ScreenCaptureParameters2& captureParams) = 0;
+
+#if defined(__APPLE__) && TARGET_OS_IOS
+  /**
+   * Starts in-app screen sharing.
+   *
+   * @param captureParams The configuration of the screen sharing. See {@link
+   *     ScreenCaptureParameters2 ScreenCaptureParameters2}.
+   * @return
+   * - 0: Success.
+   * - < 0: Failure.
+   */
+  virtual int startScreenCaptureInApp(const ScreenCaptureParameters2& captureParams) = 0;
+#endif
 
   /**
    * @brief Updates the screen capturing parameters.

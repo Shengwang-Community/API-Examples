@@ -13,6 +13,11 @@
 namespace agora {
 namespace rtc {
 
+typedef enum {
+    kMusicContentCenterVendorIdYjx = 1,
+    kMusicContentCenterVendorIdTme = 2,
+} MusicContentCenterVendorId;
+
 /**
  * @brief Playback mode of a music resource.
  */
@@ -411,6 +416,17 @@ public:
      */
     virtual void onPreLoadEvent(const char* requestId, int64_t songCode, int percent, const char* lyricUrl, PreloadState state, MusicContentCenterStateReason reason) = 0;
 
+    /**
+     * Common action response callback; occurs after sendExtRequest is submitted.
+     *
+     * @param requestId The request ID returned by sendExtRequest.
+     * @param jsonOption The exact JSON option passed to sendExtRequest.
+     * @param httpCode The HTTP response code, or 0 when no response was received.
+     * @param response The raw response body.
+     */
+    virtual void onExtResponse(const char* requestId, const char* jsonOption, int httpCode,
+                               const char* response) = 0;
+
     virtual ~IMusicContentCenterEventHandler() {};
 };
 
@@ -623,11 +639,12 @@ public:
      *
      * @param requestId Request ID. A unique identifier for this request.
      *
+     * @deprecated This method is deprecated and only supports the YJX music library.
      * @return
      * - 0: Success.
      * - < 0: Failure.
      */
-    virtual int getMusicCharts(agora::util::AString& requestId) = 0;
+    virtual int getMusicCharts(agora::util::AString& requestId) __deprecated = 0;
     
     /**
      * @brief Gets the list of music resources from a specified chart by its music chart ID.
@@ -650,11 +667,12 @@ public:
      * | pitchType     | Whether scoring is supported: - 1: Scoreable music. - 2: Non-scoreable music. | {"pitchType":1}         |
      * | needHighPart  | Whether chorus segment is needed: - `true`: Chorus segment needed. - `false`: Not needed. | {"needHighPart":true}   |
      *
+     * @deprecated This method is deprecated and only supports the YJX music library.
      * @return
      * - 0: Success.
      * - < 0: Failure.
      */
-    virtual int getMusicCollectionByMusicChartId(agora::util::AString& requestId, int32_t musicChartId, int32_t page, int32_t pageSize, const char* jsonOption = nullptr) = 0;
+    virtual int getMusicCollectionByMusicChartId(agora::util::AString& requestId, int32_t musicChartId, int32_t page, int32_t pageSize, const char* jsonOption = nullptr) __deprecated = 0;
     
     /**
      * @brief Searches for music resources.
@@ -674,12 +692,13 @@ public:
      * | needHighPart  | Whether chorus segment is needed: - `true`: Chorus segment needed. - `false`: Not needed. | {"needHighPart":true}   |
      * @param requestId Request ID. A unique identifier for this request.
      *
+     * @deprecated This method is deprecated and only supports the YJX music library.
      * @return
      * - 0: Success.
      * - < 0: Failure.
      */
-    virtual int searchMusic(agora::util::AString& requestId, const char* keyWord, int32_t page, int32_t pageSize, const char* jsonOption = nullptr) = 0;
-    
+    virtual int searchMusic(agora::util::AString& requestId, const char* keyWord, int32_t page, int32_t pageSize, const char* jsonOption = nullptr) __deprecated = 0;
+
     /**
      * @brief Preloads a music resource.
      *
@@ -805,12 +824,13 @@ public:
      * - 0: XML format.
      * - 1: LRC format.
      * @param requestId Request ID. A unique identifier for this request.
+     * @deprecated This method is deprecated and only supports the YJX music library.
      *
      * @return
      * - 0: Success.
      * - < 0: Failure.
      */
-    virtual int getLyric(agora::util::AString& requestId, int64_t songCode, int32_t lyricType = 0) = 0;
+    virtual int getLyric(agora::util::AString& requestId, int64_t songCode, int32_t lyricType = 0) __deprecated = 0;
 
     /**
      * @brief Gets detailed information of a specific music resource.
@@ -825,12 +845,13 @@ public:
      *
      * @param songCode The song code of the music resource, used to identify the music.
      * @param requestId Request ID. A unique identifier for this request.
+     * @deprecated This method is deprecated and only supports the YJX music library.
      *
      * @return
      * - 0: Success.
      * - < 0: Failure.
      */
-    virtual int getSongSimpleInfo(agora::util::AString& requestId, int64_t songCode) = 0;
+    virtual int getSongSimpleInfo(agora::util::AString& requestId, int64_t songCode) __deprecated = 0;
 
     /**
      * @brief Creates an internal song code for the chorus segment of a music resource.
@@ -859,6 +880,17 @@ public:
      * - < 0: Failure.
      */
     virtual int getInternalSongCode(int64_t songCode, const char* jsonOption, int64_t& internalSongCode) = 0;
+
+    /**
+     * Sends a Vendor common action request.
+     *
+     * @param requestId The generated request ID.
+     * @param jsonOption A JSON object containing a top-level vendorId.
+     * @return
+     * - 0: The request was submitted.
+     * - < 0: Failure.
+     */
+    virtual int sendExtRequest(agora::util::AString& requestId, const char* jsonOption) = 0;
 
 };
 

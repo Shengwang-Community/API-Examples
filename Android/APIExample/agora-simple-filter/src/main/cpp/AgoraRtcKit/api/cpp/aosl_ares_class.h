@@ -44,6 +44,14 @@ private:
 	 **/
 	aosl_ref_magic_t magic;
 
+	void destroy_ref_if_no_magic ()
+	{
+		if (magic == AOSL_REF_MAGIC_INVALID) {
+			if (!aosl_ref_invalid (refid))
+				aosl_ref_destroy (refid, 1);
+		}
+	}
+
 public:
 	aosl_ares_class ()
 	{
@@ -66,10 +74,7 @@ public:
 		 * Only the instance having invalid magic will destroy the ares object,
 		 * and all other copies do nothing in the destructor.
 		 **/
-		if (magic == AOSL_REF_MAGIC_INVALID) {
-			if (!aosl_ref_invalid (refid))
-				aosl_ref_destroy (refid, 1);
-		}
+		destroy_ref_if_no_magic ();
 	}
 
 	int set_scope (aosl_ref_t scope_ref)
@@ -109,17 +114,15 @@ public:
 	{
 		refid = src.refid;
 		/* Set the magic in the copy constructor */
-		if (aosl_ref_magic (refid, &magic) < 0)
-			magic = (aosl_ref_magic_t)-1; /* failed to get the magic, set it to -1 */
+		aosl_ref_magic (refid, &magic);
 	}
 
 	aosl_ares_class &operator = (const aosl_ares_class &src)
 	{
-		this->~aosl_ares_class ();
+		destroy_ref_if_no_magic ();
 		refid = src.refid;
 		/* Set the magic in the copy assignment operator */
-		if (aosl_ref_magic (refid, &magic) < 0)
-			magic = (aosl_ref_magic_t)-1; /* failed to get the magic, set it to -1 */
+		aosl_ref_magic (refid, &magic);
 		return *this;
 	}
 
@@ -133,7 +136,7 @@ public:
 	}
 	aosl_ares_class &operator = (aosl_ares_class &&src)
 	{
-		this->~aosl_ares_class ();
+		destroy_ref_if_no_magic ();
 		refid = src.refid;
 		magic = src.magic;
 		src.refid = AOSL_REF_INVALID;

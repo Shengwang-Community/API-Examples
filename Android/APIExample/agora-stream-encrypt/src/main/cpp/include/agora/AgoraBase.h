@@ -92,6 +92,7 @@
 #endif
 
 #define INVALID_DISPLAY_ID (-2)
+#define MAX_AUDIO_CHANNELS (8)
 
 namespace agora {
 namespace util {
@@ -294,6 +295,7 @@ enum CHANNEL_PROFILE_TYPE {
 
 /**
  * The channel types.
+ * @technical preview
  */
 enum CHANNEL_TYPE {
   /**
@@ -845,31 +847,45 @@ enum ERROR_CODE_TYPE {
   ERR_VIDEOEFFECT_INVALID_BUNDLE_PATH = 1707,
   /**
    * 2007: Audio Device Module: An error occurs in starting the application loopback.
+   *
+   * @technical preview
    */
   ERR_ADM_APPLICATION_LOOPBACK = 2007,
   /**
    * 2008: Audio Device Module: The application loopback was stopped unexpectedly, typically due to the application exiting or the user disabling loopback.
+   *
+   * @technical preview
    */
   ERR_ADM_APPLICATION_LOOPBACK_STOPPED = 2008,
   /**
    * 2009: Audio Device Module: An error occurred while starting the system loopback. 
    * This may be due to system restrictions, device conflicts, or other internal errors.
+   *
+   * @technical preview
    */
   ERR_ADM_SYSTEM_LOOPBACK = 2009,
   /**
    * 2010: Audio Device Module: The system loopback was stopped unexpectedly, typically due to the user disabling loopback or a system error occurred.
+   *
+   * @technical preview
    */
   ERR_ADM_SYSTEM_LOOPBACK_STOPPED = 2010,
   /**
    * 2011: Audio Device Module: No permission to start the loopback.
+   *
+   * @technical preview
    */
   ERR_ADM_LOOPBACK_NO_PERMISSION = 2011,
   /**
    * 2012: Audio Device Module: Silent detected in loopback.
+   *
+   * @technical preview
     */
   ERR_ADM_LOOPBACK_SILENT_DETECTED = 2012,
   /**
    * 2013: Audio Device Module: Silent recovered in loopback.
+   *
+   * @technical preview
    */
   ERR_ADM_LOOPBACK_SILENT_RECOVERED = 2013,
 };
@@ -1811,6 +1827,15 @@ enum MAX_USER_ACCOUNT_LENGTH_TYPE {
    * The maximum length of the user account is 256 bytes.
    */
   MAX_USER_ACCOUNT_LENGTH = 256
+};
+
+/** The maximum length of the custom user info.
+ * @technical preview
+ */
+enum MAX_CUSTOM_USER_INFO_LENGTH_TYPE {
+  /** The maximum length of the custom user info is 1024 bytes.
+   */
+  MAX_CUSTOM_USER_INFO_LENGTH = 1024
 };
 
 /**
@@ -3246,6 +3271,23 @@ enum AUDIO_SCENARIO_TYPE {
 };
 
 /**
+ * @brief Audio scenarios used with IRtcEngine::setAudioScenario2.
+ */
+enum AUDIO_SCENARIO_TYPE_2 {
+  /**
+   * 0: For voice chatrooms with frequent role changes.
+   * The initial audio profile favors clear speech and efficient bandwidth use.
+   * By default, the SDK may capture microphone audio even when the user is not publishing it.
+   */
+  AUDIO_SCENARIO_VOICE_CALL = 0,
+  /**
+   * 1: For chatrooms with music or singing.
+   * The initial audio profile favors fidelity and musical detail.
+   */
+  AUDIO_SCENARIO_HIGH_QUALITY = 1,
+};
+
+/**
  * @brief The format of the video frame.
  */
 struct VideoFormat {
@@ -3388,17 +3430,17 @@ enum VIDEO_APPLICATION_SCENARIO_TYPE {
    * @note This enumeration value is only applicable to the broadcaster vs. broadcaster scenario.
    */
   APPLICATION_SCENARIO_1V1 = 2,
+  /** @deprecated Use `APPLICATION_SCENARIO_LIVE_STREAMING` instead. */
+  APPLICATION_SCENARIO_LIVESHOW __deprecated = 3,
   /**
-   * 3. Live show scenario.
-   * `APPLICATION_SCENARIO_LIVESHOW` (3) This is applicable to the `show room` scenario. In this
-   * scenario, fast video rendering and high image quality are crucial. The SDK implements several
-   * performance optimizations, including automatically enabling accelerated audio and video frame
-   * rendering to minimize first-frame latency (no need to call `enableInstantMediaRendering` ), and
-   * B-frame encoding to achieve better image quality and bandwidth efficiency. The SDK also provides
-   * enhanced video quality and smooth playback, even in poor network conditions or on lower-end
+   * One-to-many video live streaming, such as live shows, e-commerce, and large online classes.
+   * The SDK automatically enables accelerated audio and video frame rendering to reduce first-frame
+   * latency without requiring `enableInstantMediaRendering`. When B-frame encoding is supported and
+   * allowed by the encoder configuration, the SDK may enable it to improve picture quality and
+   * bandwidth efficiency. It also optimizes playback under poor network conditions and on lower-end
    * devices.
    */
-  APPLICATION_SCENARIO_LIVESHOW = 3,
+  APPLICATION_SCENARIO_LIVE_STREAMING = 4,
 };
 
 /**
@@ -3596,11 +3638,11 @@ enum LOCAL_VIDEO_STREAM_STATE {
  */
 enum LOCAL_VIDEO_EVENT_TYPE {
   /**
-   * 1: (Android only) The screen capture window is hidden.
+   * 1: (Android and iOS only) The screen capture window is hidden.
    */
   LOCAL_VIDEO_EVENT_TYPE_SCREEN_CAPTURE_WINDOW_HIDDEN = 1,
   /**
-   * 2: (Android only) The screen capture window is recovered from hidden.
+   * 2: (Android and iOS only) The screen capture window is recovered from hidden.
    */
   LOCAL_VIDEO_EVENT_TYPE_SCREEN_CAPTURE_WINDOW_RECOVER_FROM_HIDDEN = 2,
   /**
@@ -6204,8 +6246,11 @@ struct AudioTrackConfig {
   AudioTrackConfig() : enableLocalPlayback(true),enableAudioProcessing(false) {}
 };
 
-/** The type of loopback audio source mode
-*/
+/**
+ * The type of loopback audio source mode
+ *
+ * @technical preview
+ */
 enum LOOPBACK_AUDIO_TRACK_TYPE {
   /** 
    * 0: loopback the whole system
@@ -6225,7 +6270,44 @@ enum LOOPBACK_AUDIO_TRACK_TYPE {
   LOOPBACK_PROCESS = 3,
 };
 
-/** Defines options for a custom loopback audio track. */
+/** The volume information of an audio track. */
+struct AudioTrackVolumeInfo {
+  /** The number of valid entries in levels. */
+  int channelCount;
+
+  /**
+   * The publish channel volumes in the range [0, 255]. Only the first channelCount entries are
+   * valid.
+   */
+  int levels[MAX_AUDIO_CHANNELS];
+};
+
+/** The per-track observer for audio tracks. */
+class IAudioTrackObserver {
+ public:
+  virtual ~IAudioTrackObserver() {}
+
+  /**
+   * Occurs when the publish channel volumes of an audio track are available.
+   *
+   * The SDK invokes this callback at the interval configured by
+   * IMediaEngine::enableAudioTrackVolumeIndication().
+   *
+   * @param trackId The audio track ID.
+   * @param volumeInfo The volume information. This pointer is valid only for the duration of the
+   * callback.
+   */
+  virtual void onAudioTrackVolumeIndication(track_id_t trackId, const AudioTrackVolumeInfo* volumeInfo) {
+    (void)trackId;
+    (void)volumeInfo;
+  }
+};
+
+/**
+ * Defines options for a custom loopback audio track.
+ *
+ * @technical preview
+ */
 struct LoopbackAudioTrackConfig {
   /**
    * Specifies the loopback source type.
@@ -6235,7 +6317,7 @@ struct LoopbackAudioTrackConfig {
   LOOPBACK_AUDIO_TRACK_TYPE loopbackType;
 
   /**
-   * Initial playback volume for the loopback audio, valid in the range [0, 400].
+   * Initial publish volume for the loopback audio, valid in the range [0, 400].
    * 0: mute; 100: original volume; 400: maximum amplified volume.
    * Default is 100.
    */
@@ -7623,9 +7705,8 @@ enum PERMISSION_TYPE {
    * 1: Permission for the camera.
    */
   CAMERA = 1,
-
   /**
-   * (For Android only) 2: Permission for screen sharing.
+   * 2: Permission for screen capture.
    */
   SCREEN_CAPTURE = 2,
 };
@@ -7764,7 +7845,13 @@ struct UserInfo {
    */
   char userAccount[MAX_USER_ACCOUNT_LENGTH];
 
-  UserInfo() : uid(0) { userAccount[0] = '\0'; }
+  /**
+   * The custom user info. The maximum data length is `MAX_CUSTOM_USER_INFO_LENGTH`.
+   * @technical preview
+   */
+  char customUserInfo[MAX_CUSTOM_USER_INFO_LENGTH];
+
+  UserInfo() : uid(0) { userAccount[0] = '\0'; customUserInfo[0] = '\0'; }
 };
 
 /**

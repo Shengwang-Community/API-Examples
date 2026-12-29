@@ -550,19 +550,19 @@ enum VIDEO_PIXEL_FORMAT {
    */
   VIDEO_TEXTURE_OES = 11,
   /*
-  12: pixel format for iOS CVPixelBuffer NV12
+  12: pixel format for iOS/macOS CVPixelBuffer NV12
   */
   VIDEO_CVPIXEL_NV12 = 12,
   /*
-  13: pixel format for iOS CVPixelBuffer I420
+  13: pixel format for iOS/macOS CVPixelBuffer I420
   */
   VIDEO_CVPIXEL_I420 = 13,
   /*
-  14: pixel format for iOS CVPixelBuffer BGRA
+  14: pixel format for iOS/macOS CVPixelBuffer BGRA
   */
   VIDEO_CVPIXEL_BGRA = 14,
   /**
-  15: pixel format for iOS CVPixelBuffer P010(10bit NV12)
+  15: pixel format for iOS/macOS CVPixelBuffer P010(10bit NV12)
   */
   VIDEO_CVPIXEL_P010 = 15,
   /**
@@ -787,8 +787,7 @@ struct Hdr10MetadataInfo {
         maxFrameAverageLightLevel(0){}
 
   bool validate() const {
-    return maxContentLightLevel >= 0 && maxContentLightLevel <= 20000 &&
-           maxFrameAverageLightLevel >= 0 &&
+    return maxContentLightLevel <= 20000 &&
            maxFrameAverageLightLevel <= 20000;
   }
 };
@@ -846,7 +845,8 @@ struct ExternalVideoFrame {
         fillAlphaBuffer(false),
         alphaStitchMode(NO_ALPHA_STITCH),
         d3d11Texture2d(NULL),
-        textureSliceIndex(0){}
+        textureSliceIndex(0),
+        pixelBuffer(NULL){}
 
   /**
    * The EGL context type.
@@ -1013,6 +1013,9 @@ struct ExternalVideoFrame {
    * standard configurations.
    */
   ColorSpace colorSpace;
+
+  /** [For iOS and macOS only] CVPixelBufferRef used with VIDEO_BUFFER_TEXTURE. */
+  void* pixelBuffer;
 };
 
 /**

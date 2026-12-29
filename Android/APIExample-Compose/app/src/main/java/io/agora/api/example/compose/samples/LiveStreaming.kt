@@ -66,6 +66,7 @@ private fun getVideoScenarioName(scenario: Constants.VideoScenario): String {
         Constants.VideoScenario.APPLICATION_SCENARIO_MEETING -> "Meeting"
         Constants.VideoScenario.APPLICATION_SCENARIO_1V1 -> "1V1"
         Constants.VideoScenario.APPLICATION_SCENARIO_LIVESHOW -> "Live Show"
+        Constants.VideoScenario.APPLICATION_SCENARIO_LIVE_STREAMING -> "Live Streaming"
     }
 }
 
@@ -439,6 +440,7 @@ private fun LiveStreamingSettingView(
                 stringResource(id = R.string.video_scenario_meeting) to Constants.VideoScenario.APPLICATION_SCENARIO_MEETING,
                 stringResource(id = R.string.video_scenario_1v1) to Constants.VideoScenario.APPLICATION_SCENARIO_1V1,
                 stringResource(id = R.string.video_scenario_liveshow) to Constants.VideoScenario.APPLICATION_SCENARIO_LIVESHOW,
+                stringResource(id = R.string.video_scenario_live_streaming) to Constants.VideoScenario.APPLICATION_SCENARIO_LIVE_STREAMING,
             ),
             selectedValue = videoScenario,
             enable = !isJoined,
